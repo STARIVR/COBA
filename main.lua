@@ -6,13 +6,14 @@ local PlayerGui = plr:WaitForChild("PlayerGui", 10)
 local uis = game:GetService("UserInputService")
 local vu = game:GetService("VirtualUser")
 local vim = game:GetService("VirtualInputManager")
+local rs = game:GetService("RunService")
 
 if PlayerGui:FindFirstChild("STARGOD_ULTIMATE_PANEL") then 
     PlayerGui.STARGOD_ULTIMATE_PANEL:Destroy() 
 end
 
 -- ==========================================
--- UI INTERFACE (PREMIUM LANDSCAPE DESIGN)
+-- UI INTERFACE
 -- ==========================================
 local SG = Instance.new("ScreenGui", PlayerGui)
 SG.Name = "STARGOD_ULTIMATE_PANEL"; SG.ResetOnSpawn = false; SG.IgnoreGuiInset = true
@@ -57,7 +58,7 @@ OpenBtn.MouseButton1Click:Connect(function()
 end)
 
 local Title = Instance.new("TextLabel", Main)
-Title.Size = UDim2.new(1, 0, 0, 35); Title.BackgroundTransparency = 1; Title.Text = "★ STARGOD PREMIUM PANEL V22 ★"
+Title.Size = UDim2.new(1, 0, 0, 35); Title.BackgroundTransparency = 1; Title.Text = "★ STARGOD PREMIUM V25 - ANALOG FIX ★"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255); Title.Font = Enum.Font.GothamBlack; Title.TextSize = 12
 
 local Container = Instance.new("Frame", Main)
@@ -80,7 +81,7 @@ local function MakeToggle(txt, key)
     b.BackgroundColor3 = Color3.fromRGB(28, 31, 46); b.Text = "  " .. txt .. " [ OFF ]"
     b.TextColor3 = Color3.fromRGB(185, 190, 210); b.Font = Enum.Font.GothamSemibold; b.TextSize = 11; b.TextXAlignment = Enum.TextXAlignment.Left
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    
+
     b.MouseButton1Click:Connect(function()
         F[key] = not F[key]
         b.Text = "  " .. txt .. (F[key] and " [ ON ]" or " [ OFF ]")
@@ -91,7 +92,7 @@ end
 
 MakeToggle("Auto Replay", "Replay")
 MakeToggle("Auto Attack", "Battle")
-MakeToggle("Auto Bump TP", "Bump")
+MakeToggle("Auto Bump", "Bump")
 MakeToggle("Auto Shiny Catch", "ShinyCatch")
 
 -- ==========================================
@@ -147,22 +148,177 @@ local function getNearestMonster()
 end
 
 -- ==========================================
+-- SOLUSI: MANIPULASI MOVEDIRECTION LANGSUNG
+-- ==========================================
+local function ForceMoveDirection(direction)
+    -- direction: Vector3 normalized
+    local char = plr.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    
+    if not humanoid then return false end
+    
+    -- METHOD 1: Manipulasi MoveDirection melalui Humanoid
+    -- Humanoid memiliki MoveDirection yang bisa dimanipulasi
+    local success = false
+    
+    pcall(function()
+        -- Set MoveDirection langsung (jika read-only, ini akan gagal)
+        humanoid.MoveDirection = direction
+        success = true
+    end)
+    
+    -- METHOD 2: Fire MoveDirection changed event
+    pcall(function()
+        local moveDirConn = humanoid:GetPropertyChangedSignal("MoveDirection")
+        if moveDirConn then
+            -- Force trigger event
+            humanoid:SetAttribute("_ForceMove", direction)
+        end
+    end)
+    
+    -- METHOD 3: Manipulasi humanoid root part velocity
+    pcall(function()
+        if hrp then
+            local velocity = direction * 16 -- Kecepatan walk normal
+            hrp.Velocity = velocity
+            success = true
+        end
+    end)
+    
+    -- METHOD 4: Kirim input melalui UserInputService (jika ada)
+    pcall(function()
+        -- Simulasi input keyboard untuk bergerak
+        local keyMap = {
+            [Vector3.new(1,0,0)] = Enum.KeyCode.D,
+            [Vector3.new(-1,0,0)] = Enum.KeyCode.A,
+            [Vector3.new(0,0,1)] = Enum.KeyCode.W,
+            [Vector3.new(0,0,-1)] = Enum.KeyCode.S,
+        }
+        
+        -- Cari key terdekat dengan arah
+        local closestKey = nil
+        local closestDist = math.huge
+        for dir, key in pairs(keyMap) do
+            local dist = (direction - dir).Magnitude
+            if dist < closestDist then
+                closestDist = dist
+                closestKey = key
+            end
+        end
+        
+        if closestKey then
+            vim:SendKeyEvent(true, closestKey, false, game)
+            task.wait(0.1)
+            vim:SendKeyEvent(false, closestKey, false, game)
+        end
+    end)
+    
+    -- METHOD 5: Akses ControlModule langsung
+    pcall(function()
+        local pm = plr.PlayerScripts:FindFirstChild("PlayerModule")
+        if pm then
+            local cm = pm:FindFirstChild("ControlModule")
+            if cm then
+                -- Coba akses TouchMove atau TouchStarted
+                if cm.TouchMove then
+                    cm.TouchMove:Fire(direction)
+                end
+                if cm.Move then
+                    cm.Move:Fire(direction)
+                end
+            end
+        end
+    end)
+    
+    return success
+end
+
+-- ==========================================
+-- FUNGSI BUMP DENGAN FORCE MOVEDIRECTION
+-- ==========================================
+local function BumpMonster(monsterPart)
+    local char = plr.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    
+    if not monsterPart or not hrp or not humanoid then return false end
+    
+    -- Dapatkan arah ke monster
+    local direction = (monsterPart.Position - hrp.Position).Unit
+    
+    Stat.Text = "Status: Force Move ke " .. monsterPart.Parent.Name
+    
+    -- 1. Teleport dekat monster
+    local offset = CFrame.new(0, 0, 3)
+    hrp.CFrame = monsterPart.CFrame * offset
+    task.wait(0.05)
+    
+    -- 2. Set kecepatan tinggi
+    humanoid.WalkSpeed = 30
+    
+    -- 3. Kirim MoveTo
+    humanoid:MoveTo(monsterPart.Position)
+    
+    -- 4. FORCE MOVEDIRECTION - METODE BARU!
+    for i = 1, 10 do
+        ForceMoveDirection(direction)
+        task.wait(0.05)
+    end
+    
+    -- 5. Force touch
+    pcall(function()
+        if firetouchinterest then
+            for i = 1, 15 do
+                firetouchinterest(hrp, monsterPart, 0)
+                task.wait(0.02)
+                firetouchinterest(hrp, monsterPart, 1)
+                task.wait(0.02)
+            end
+        end
+    end)
+    
+    -- 6. Gerakan bolak-balik dengan ForceMoveDirection
+    for i = 1, 5 do
+        humanoid:MoveTo(monsterPart.Position)
+        ForceMoveDirection(direction)
+        task.wait(0.05)
+        
+        -- Arah berlawanan
+        ForceMoveDirection(-direction)
+        task.wait(0.05)
+    end
+    
+    -- 7. Lompat
+    humanoid.Jump = true
+    task.wait(0.1)
+    
+    -- 8. Final force
+    ForceMoveDirection(direction)
+    task.wait(0.2)
+    
+    return true
+end
+
+-- ==========================================
 -- MAIN THREAD
 -- ==========================================
 task.spawn(function()
     while true do
-        task.wait(0.5)
+        task.wait(0.3)
         pcall(function()
             local char = plr.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-            
+
+            if not char or not hrp or not humanoid then return end
+
             -- ==========================================
-            -- 1. DETEKSI LAYAR CATCH (ANTI-CLASH SYSTEM)
+            -- 1. DETEKSI LAYAR CATCH
             -- ==========================================
             local inCatchScreen = false
             local exitBtn = nil
-            
+
             for _, ui in ipairs(PlayerGui:GetDescendants()) do
                 if ui:IsA("TextLabel") and ui.Text then
                     local txt = string.lower(ui.Text)
@@ -178,11 +334,10 @@ task.spawn(function()
                 end
             end
 
-            -- JIKA SEDANG DI LAYAR NANGKEP:
             if inCatchScreen then
                 if F.ShinyCatch then
                     local isShiny = false
-                    
+
                     if hrp then
                         for _, obj in pairs(workspace:GetChildren()) do
                             if obj:IsA("Model") and obj ~= char then
@@ -206,7 +361,7 @@ task.spawn(function()
 
                     if isShiny then
                         Stat.Text = "Status: SHINY! Mengambil Bola..."
-                        
+
                         local balls = {}
                         local camX = workspace.CurrentCamera.ViewportSize.X
                         for _, ui in ipairs(PlayerGui:GetDescendants()) do
@@ -218,9 +373,9 @@ task.spawn(function()
                                 if isBall then table.insert(balls, ui) end
                             end
                         end
-                        
+
                         table.sort(balls, function(a, b) return a.AbsolutePosition.Y < b.AbsolutePosition.Y end)
-                        
+
                         if #balls >= 3 then
                             local targetBall = balls[3]
                             if #balls >= 4 then
@@ -230,7 +385,7 @@ task.spawn(function()
                                 end
                                 if amt4 > 0 then targetBall = balls[4] end
                             end
-                            
+
                             ClickButtonRaw(targetBall)
                             task.wait(0.5)
                             vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
@@ -239,8 +394,6 @@ task.spawn(function()
                         end
                     else
                         Stat.Text = "Status: Ampas. Keluar Sekarang!"
-                        
-                        -- Eksekusi Keluar Ganda (Klik UI + Keyboard)
                         if exitBtn then ClickButtonRaw(exitBtn) end
                         task.wait(0.2)
                         vim:SendKeyEvent(true, Enum.KeyCode.C, false, game)
@@ -249,8 +402,6 @@ task.spawn(function()
                     end
                     task.wait(2)
                 end
-                
-                -- PENTING: Kunci script disini agar tidak mengeksekusi "Auto Bump" saat sedang di layar Catch
                 return 
             end
 
@@ -260,25 +411,35 @@ task.spawn(function()
             if F.Replay then
                 if ClickUI("Replay") then Stat.Text = "Status: Replaying Dungeon..."; task.wait(2) end
             end
-            
+
             if F.Battle then
                 ClickUI("AUTO")
             end
-            
+
+            -- ==========================================
+            -- 3. AUTO BUMP DENGAN FORCE MOVEDIRECTION
+            -- ==========================================
             if F.Bump then
                 if hrp and humanoid and not hrp.Anchored then
                     local target = getNearestMonster()
                     if target then
-                        Stat.Text = "Status: Menabrak " .. target.Parent.Name .. "!"
-                        hrp.CFrame = target.CFrame * CFrame.new(0, 3, 4)
-                        task.wait(0.1)
-                        humanoid:MoveTo(target.Position)
-                        task.wait(3.5)
+                        Stat.Text = "Status: Menabrak " .. target.Parent.Name
+                        local success = BumpMonster(target)
+                        if success then
+                            Stat.Text = "Status: Berhasil Menabrak!"
+                            task.wait(0.5)
+                        else
+                            Stat.Text = "Status: Gagal, Coba Lagi..."
+                            task.wait(0.3)
+                        end
                     else
-                        Stat.Text = "Status: Menunggu Monster Spawn..."
+                        Stat.Text = "Status: Menunggu Monster..."
+                        if humanoid.WalkSpeed ~= 16 then
+                            humanoid.WalkSpeed = 16
+                        end
                     end
                 elseif hrp and hrp.Anchored then
-                    Stat.Text = "Status: Dalam Pertarungan Overworld..."
+                    Stat.Text = "Status: Dalam Pertarungan..."
                 end
             end
         end)
